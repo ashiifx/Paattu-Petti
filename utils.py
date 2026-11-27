@@ -69,6 +69,24 @@ def titles_match(guess: str, actual: str) -> bool:
     return difflib.SequenceMatcher(None, g, a).ratio() >= 0.85
 
 
+def title_first_letter(title: str) -> str:
+    """First a-z letter of the normalized title ('' if there is none).
+    Used by Antakshari: the letter a song title chains from."""
+    for ch in normalize_title(title):
+        if ch.isalpha():
+            return ch
+    return ""
+
+
+def title_last_letter(title: str) -> str:
+    """Last a-z letter of the normalized title ('' if there is none).
+    Used by Antakshari: the letter the next song must start with."""
+    for ch in reversed(normalize_title(title)):
+        if ch.isalpha():
+            return ch
+    return ""
+
+
 # ---------------------------------------------------------------- votes
 
 def votes_needed(participant_count) -> int:

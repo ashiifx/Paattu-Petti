@@ -1,4 +1,4 @@
-"""SQLite storage: play/skip stats, ratings, Guess-the-Song scores, settings.
+"""SQLite storage: play/skip stats, ratings, game scores, settings.
 
 One connection guarded by a lock; safe to call from async handlers because
 every operation is a couple of tiny indexed queries.
@@ -37,6 +37,13 @@ class Storage:
                     PRIMARY KEY (chat_id, video_id, user_id)
                 );
                 CREATE TABLE IF NOT EXISTS guess_scores (
+                    chat_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    user_name TEXT,
+                    points INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (chat_id, user_id)
+                );
+                CREATE TABLE IF NOT EXISTS akshari_scores (
                     chat_id INTEGER NOT NULL,
                     user_id INTEGER NOT NULL,
                     user_name TEXT,
@@ -136,6 +143,35 @@ class Storage:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT user_name, points FROM guess_scores WHERE chat_id = ?"
+                " ORDER BY points DESC LIMIT ?",
+                (chat_id, limit),
+            ).fetchall()
+        return [(r["user_name"], r["points"]) for r in rows]
+
+    # ------------------------------------------------------------ antakshari
+
+    def add_akshari_points(self, chat_id: int, user_id: int,
+                           user_name: str, points: int) -> int:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO akshari_scores (chat_id, user_id, user_name, points)"
+                " VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(chat_id, user_id) DO UPDATE SET"
+                " points = points + excluded.points,"
+                " user_name = excluded.user_name",
+                (chat_id, user_id, user_name, points),
+            )
+            row = self._conn.execute(
+                "SELECT points FROM akshari_scores WHERE chat_id = ?"
+                " AND user_id = ?",
+                (chat_id, user_id),
+            ).fetchone()
+        return row["points"] if row else points
+
+    def akshari_leaderboard(self, chat_id: int, limit: int = 5):
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT user_name, points FROM akshari_scores WHERE chat_id = ?"
                 " ORDER BY points DESC LIMIT ?",
                 (chat_id, limit),
             ).fetchall()

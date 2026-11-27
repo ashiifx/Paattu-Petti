@@ -3,8 +3,8 @@
 A music bot for group chats: someone types `/play <song name>`, the bot finds
 the song on YouTube and plays it **inside the group's voice chat**, with a
 Now Playing card (thumbnail + pause/skip/stop/loop buttons), a queue,
-vote-skip, Guess the Song, song battles, next-song polls, live audio
-effects, lyrics, and per-group stats/leaderboards.
+vote-skip, Guess the Song, song battles, next-song polls, Antakshari,
+live audio effects, lyrics, and per-group stats/leaderboards.
 
 ## Architecture — why there are TWO accounts
 
@@ -25,8 +25,9 @@ bot.py        entrypoint: clients, command/callback handlers, main()
 player.py     streaming layer: per-chat playback, cards, stream-end flow
 queuestate.py pure queue/state logic (unit-tested, no Telegram imports)
 youtube.py    yt-dlp wrappers (search, playlists, stream URLs, related)
-storage.py    SQLite: actions, ratings, guess scores, settings
+storage.py    SQLite: actions, ratings, game scores, settings
 games.py      Guess the Song, Song Battle, Next-Song Poll
+antakshari.py Antakshari chain game (text mode, Saavn-validated)
 utils.py      pure helpers: durations, fuzzy title match, vote math
 config.py     environment-variable config + limits
 gen_session.py  one-time session-string generator for the assistant account
@@ -72,9 +73,12 @@ Playback: `/play` (name, YouTube link, playlist link ≤ 20 tracks,
 `/loop` (off → song → queue), `/voteskip` (majority of VC participants).
 
 Fun: `/guess` (+ `/guess top`), `/battle <song>`, `/pollnext`,
+`/antakshari` (chain game: type a song starting with the last letter of
+the previous one — 30s turns, 2 lives, `/pass` to skip your turn,
+`/antakshari top` for champions, `/antakshari stop` to end),
 `/nightcore`, `/slowed`, `/bassboost`, `/chipmunk`, `/normal`, `/lyrics`,
 `/autoplay on|off`, `/top` (top requesters, most-skipped shame board,
-guess champions).
+game champions).
 
 Admins: `/controls everyone|admins` — in *admins* mode, transport controls
 and card buttons work only for group admins and the current track's

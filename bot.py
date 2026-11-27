@@ -26,6 +26,7 @@ from pytgcalls.types import ChatUpdate, StreamEnded
 
 import config
 import youtube
+from antakshari import AntakshariManager
 from games import BattleManager, GuessManager, PollManager
 from player import EFFECTS, PlayerManager
 from storage import Storage
@@ -60,6 +61,8 @@ HELP_TEXT = """🎶 **Paattu Petti — commands**
 
 **Fun**
 /guess — Guess the Song (points!) • /battle <song> — song vs song
+/antakshari — Antakshari chain game 🎤 (type songs, last letter rules!)
+/antakshari top — champions • /pass — skip your Antakshari turn
 /pollnext — vote for the next song
 /nightcore /slowed /bassboost /chipmunk — effects • /normal — undo
 /lyrics — lyrics of the current song
@@ -115,7 +118,7 @@ def _fetch_lyrics(artist: str, title: str):
 
 # ------------------------------------------------------------------ handlers
 
-def register_bot_handlers(bot, player, guess, battle, poll, store):
+def register_bot_handlers(bot, player, guess, battle, poll, akshari, store):
     state = player.state  # shortcut
 
     # ---------------------------------------------------------- basics
@@ -125,11 +128,37 @@ def register_bot_handlers(bot, player, guess, battle, poll, store):
         await message.reply(
             "🎶 **Paattu Petti** — I play songs in group voice chats.\n"
             "Add me (and the assistant account) to your group, start a "
-            "voice chat there, then send /play <song name>.")
+            "voice chat there, then send /play <song name>.\n\n"
+            "Send /help here for the full command list.")
+
+    @bot.on_message(filters.command("help") & filters.private)
+    async def help_private(_, message: Message):
+        await message.reply(
+            HELP_TEXT + "\n\nℹ️ These commands work in a **group** — "
+            "add me to a group and try them there!")
 
     @bot.on_message(filters.command(["start", "help"]) & filters.group)
     async def help_cmd(_, message: Message):
         await message.reply(HELP_TEXT)
+
+    # Every other command is group-only (it needs a group voice chat),
+    # so in DM don't stay silent — tell the user where to use it.
+    GROUP_ONLY_COMMANDS = [
+        "play", "queue", "remove", "shuffle", "song", "skip", "pause",
+        "resume", "stop", "loop", "voteskip", "normal", "guess",
+        "battle", "pollnext", "antakshari", "pass", "lyrics",
+        "autoplay", "top", "controls",
+    ] + list(EFFECTS)  # nightcore, slowed, bassboost, chipmunk
+
+    @bot.on_message(filters.command(GROUP_ONLY_COMMANDS) & filters.private)
+    async def group_only_private(_, message: Message):
+        cmd = (message.text or "").split()[0].split("@")[0]
+        await message.reply(
+            f"🎶 **{cmd}** works only in a group — I need a group "
+            "voice chat to play music.\n\n"
+            "👉 Add me to a group, start a voice chat there, then "
+            f"try **{cmd}** in that group!\n"
+            "Send /help here for all commands.")
 
     # ---------------------------------------------------------- /play
 
@@ -511,6 +540,43 @@ def register_bot_handlers(bot, player, guess, battle, poll, store):
         elif result == "error":
             await message.reply("Poll options undaakaan pattiyilla 😕")
 
+    @bot.on_message(filters.command("antakshari") & filters.group)
+    async def antakshari_cmd(_, message: Message):
+        chat_id = message.chat.id
+        arg = cmd_args(message).lower()
+        if arg == "top":
+            board = store.akshari_leaderboard(chat_id)
+            if not board:
+                await message.reply("Antakshari scores onnum illa — "
+                                    "/antakshari start cheyyu! 🎤")
+            else:
+                lines = ["🏆 **Antakshari — champions**"] + [
+                    f"{i}. {n} — {p} pts" for i, (n, p) in
+                    enumerate(board, 1)]
+                await message.reply("\n".join(lines))
+            return
+        if arg == "stop":
+            if message.from_user.id == akshari.host_id(chat_id) \
+                    or await is_admin(bot, chat_id, message.from_user.id):
+                if not await akshari.cancel(chat_id, announce=True):
+                    await message.reply("Antakshari onnum nadakkunilla 😄")
+            else:
+                await message.reply("Host-inu / admins-inu mathram "
+                                    "stop cheyyam 😄")
+            return
+        result = await akshari.open_lobby(chat_id, message.from_user)
+        if result == "already":
+            await message.reply("Oru Antakshari already nadakkunnundu 🎤 "
+                                "Athil join cheyyu, allenkil "
+                                "/antakshari stop")
+
+    @bot.on_message(filters.command("pass") & filters.group)
+    async def pass_cmd(_, message: Message):
+        if not akshari.active(message.chat.id):
+            return
+        if not await akshari.pass_turn(message.chat.id, message.from_user):
+            await message.reply("Ippol ninte turn alla — pass venda 😄")
+
     @bot.on_message(filters.command("lyrics") & filters.group)
     async def lyrics_cmd(_, message: Message):
         st = state(message.chat.id)
@@ -560,6 +626,10 @@ def register_bot_handlers(bot, player, guess, battle, poll, store):
         if board:
             sections.append("🏆 **Guess champions**\n" + "\n".join(
                 f"{i}. {n} — {p} pts" for i, (n, p) in enumerate(board, 1)))
+        aboard = store.akshari_leaderboard(chat_id)
+        if aboard:
+            sections.append("🎤 **Antakshari champions**\n" + "\n".join(
+                f"{i}. {n} — {p} pts" for i, (n, p) in enumerate(aboard, 1)))
         await message.reply("\n\n".join(sections) if sections
                             else "Stats onnum illa yet — play something! 🎶")
 
@@ -581,14 +651,17 @@ def register_bot_handlers(bot, player, guess, battle, poll, store):
             await message.reply(
                 f"Controls mode: **{current}** — /controls everyone|admins")
 
-    # ---------------------------------------------------------- guess answers
+    # ---------------------------------------------------------- game answers
 
     @bot.on_message(filters.group & filters.text
                     & ~filters.regex(r"^/"))
-    async def guess_listener(_, message: Message):
+    async def game_listener(_, message: Message):
         if guess.active(message.chat.id):
             await guess.check_message(message.chat.id, message.from_user,
                                       message.text)
+        if akshari.active(message.chat.id):
+            await akshari.check_message(message.chat.id, message.from_user,
+                                        message.text)
 
     # ---------------------------------------------------------- callbacks
 
@@ -630,6 +703,28 @@ def register_bot_handlers(bot, player, guess, battle, poll, store):
             result = await poll.vote(chat_id, cq.from_user.id, index)
             await cq.answer("Vote counted 🗳" if result is not None
                             else "Poll over")
+            return
+
+        if data.startswith("akshari:"):
+            action = data.split(":", 1)[1]
+            if action == "join":
+                result = await akshari.join(chat_id, cq.from_user)
+                await cq.answer({
+                    "joined": "Joined! 🎤",
+                    "already": "Already in the lobby 😄",
+                    "full": "Lobby full 😕",
+                    "nogame": "No lobby open",
+                }.get(result, ""))
+            elif action == "start":
+                result = await akshari.start_game(chat_id, cq.from_user.id)
+                await cq.answer({
+                    "started": "Thudangam! 🎶",
+                    "nothost": "Host-inu mathram start cheyyam",
+                    "few": "Kurach per koodi venam — Join adikku!",
+                    "nogame": "No lobby open",
+                }.get(result, ""))
+            else:
+                await cq.answer()
             return
 
         if data.startswith("np:"):
@@ -742,8 +837,9 @@ async def main():
     guess = GuessManager(bot, player, store)
     battle = BattleManager(bot, player, store)
     poll = PollManager(bot, player, store)
+    akshari = AntakshariManager(bot, store)
 
-    register_bot_handlers(bot, player, guess, battle, poll, store)
+    register_bot_handlers(bot, player, guess, battle, poll, akshari, store)
     register_call_handlers(call, player, guess)
 
     await bot.start()
